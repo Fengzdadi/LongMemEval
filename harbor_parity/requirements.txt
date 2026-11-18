@@ -1,0 +1,14 @@
+# For prepare_inputs.py, which imports src/generation/run_generation.py, and for
+# src/evaluation/evaluate_qa.py. The first six are requirements-lite.txt.
+# numpy 1.26.3 needs Python 3.12 or older.
+packaging
+openai==1.35.1
+tqdm==4.66.4
+backoff==2.2.1
+numpy==1.26.3
+nltk==3.9.1
+# openai 1.35.1 passes `proxies` to httpx, which httpx 0.28 removed.
+httpx==0.27.2
+# Imported by run_generation.py at the top.
+tiktoken==0.14.0
+transformers==4.46.3
