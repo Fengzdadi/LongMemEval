@@ -30,7 +30,7 @@ import tiktoken
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src" / "generation"))
-from run_generation import prepare_prompt  # noqa: E402
+from run_generation import prepare_prompt
 
 TEMPLATE = Path(__file__).with_name("instruction.md")
 

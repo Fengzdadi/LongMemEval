@@ -1,0 +1,125 @@
+#!/usr/local/bin/python3
+"""Stand-in for the codex CLI in offline tests: records how it was started, then
+acts out the MODE named in the question (default: write an answer).
+
+It writes /logs/agent/fake-codex-dump.json for compare_capture.py. The modes,
+set with fake_codex_tasks.py --mode: ratelimit, crash, hang, noanswer, symlink.
+"""
+
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+if sys.argv[1:] == ["--version"]:
+    print("codex-cli 0.166.0")
+    sys.exit(0)
+
+home = Path(os.environ.get("CODEX_HOME", "/nonexistent"))
+
+
+def read(p):
+    try:
+        return Path(p).read_text()
+    except Exception as exc:  # noqa: BLE001 - the dump records what failed
+        return f"<{type(exc).__name__}>"
+
+
+def ls(path):
+    out = subprocess.run(
+        ["ls", "-la", path], check=False, capture_output=True, text=True
+    ).stdout
+    rows = []
+    for line in out.splitlines()[1:]:
+        f = line.split()
+        if len(f) >= 9:
+            rows.append(" ".join([f[0], f[2], f[3], " ".join(f[8:])]))
+    return rows
+
+
+instruction = sys.argv[-1]
+dump = {
+    "argv": sys.argv[1:],
+    "cwd": os.getcwd(),
+    "id": [os.getuid(), os.getgid()],
+    "env": {k: v for k, v in os.environ.items() if k not in ("HOSTNAME", "_")},
+    "stdin_is_tty": os.isatty(0),
+    "config_toml": read(home / "config.toml"),
+    "auth_json": read(home / "auth.json"),
+    "auth_link": os.readlink(home / "auth.json")
+    if (home / "auth.json").is_symlink()
+    else None,
+    "ls": {
+        p: ls(p)
+        for p in [
+            "/",
+            "/app",
+            "/logs",
+            "/logs/agent",
+            "/workspace",
+            "/installed-agent",
+            str(home),
+            "/tmp/codex-secrets",
+        ]
+    },
+    "history_sha256": hashlib.sha256(Path("/app/history.md").read_bytes()).hexdigest(),
+    "cgroup": {
+        n: read(f"/sys/fs/cgroup/{n}").strip() for n in ["cpu.max", "memory.max"]
+    },
+    "which": {
+        b: subprocess.run(
+            ["bash", "-c", f"command -v {b}"],
+            check=False,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+        for b in ["rg", "node", "npm", "curl", "python3", "codex"]
+    },
+}
+Path("/logs/agent/fake-codex-dump.json").write_text(
+    json.dumps(dump, indent=1, sort_keys=True)
+)
+
+question = re.search(r"^Question: (.*)$", instruction, re.MULTILINE).group(1)
+mode = (re.search(r"MODE=(\w+)", question) or [None, "answer"])[1]
+sessions = home / "sessions" / "2026" / "11" / "18"
+sessions.mkdir(parents=True, exist_ok=True)
+(sessions / "rollout-2026-11-18T00-00-00-fake.jsonl").write_text(
+    '{"type":"session_meta"}\n'
+)
+print(json.dumps({"type": "thread.started", "thread_id": "fake"}), flush=True)
+answer = Path("/workspace/answer.txt")
+if mode == "answer":
+    answer.write_text(
+        "Fake answer " + hashlib.sha256(question.encode()).hexdigest()[:8] + "\n"
+    )
+    print(json.dumps({"type": "turn.completed"}))
+elif mode == "ratelimit":
+    answer.write_text("partial\n")
+    print(
+        json.dumps(
+            {
+                "type": "turn.failed",
+                "error": {
+                    "message": "Rate limit reached for gpt-6-luna. Please try again in 1s."
+                },
+            }
+        )
+    )
+    sys.exit(1)
+elif mode == "crash":
+    answer.write_text("written before the crash\n")
+    print("thread 'main' panicked: something went wrong", file=sys.stderr)
+    sys.exit(3)
+elif mode == "hang":
+    answer.write_text("written before the timeout\n")
+    time.sleep(10_000)
+elif mode == "noanswer":
+    print(json.dumps({"type": "turn.completed"}))
+elif mode == "symlink":
+    answer.symlink_to("/app/history.md")
+    print(json.dumps({"type": "turn.completed"}))

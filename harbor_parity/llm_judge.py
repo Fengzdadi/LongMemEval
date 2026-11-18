@@ -39,6 +39,7 @@ REQUEST_TIMEOUT_SEC = 60
 
 
 # >>> copied verbatim from LongMemEval src/evaluation/evaluate_qa.py @ 9e0b455
+# fmt: off
 def get_anscheck_prompt(task, question, answer, response, abstention=False):
     if not abstention:
         if task in ['single-session-user', 'single-session-assistant', 'multi-session']:
@@ -59,6 +60,7 @@ def get_anscheck_prompt(task, question, answer, response, abstention=False):
         template = "I will give you an unanswerable question, an explanation, and a response from a model. Please answer yes if the model correctly identifies the question as unanswerable. The model could say that the information is incomplete, or some other information is given but the asked information is not.\n\nQuestion: {}\n\nExplanation: {}\n\nModel Response: {}\n\nDoes the model correctly identify the question as unanswerable? Answer yes or no only."
         prompt = template.format(question, answer, response) 
     return prompt
+# fmt: on
 # <<< end of copied code
 
 
@@ -119,7 +121,13 @@ def call_judge(client: OpenAI, model: str, prompt: str) -> str:
     content = completion.choices[0].message.content
     if content is None:
         raise RuntimeError("Judge returned no message content")
-    return content.strip()
+    # The model the API says answered, which a gateway alias can hide.
+    call = {
+        "model": completion.model,
+        "system_fingerprint": completion.system_fingerprint,
+        "usage": completion.usage.model_dump() if completion.usage else None,
+    }
+    return content.strip(), call
 
 
 def write_details(details: dict) -> None:
@@ -157,8 +165,10 @@ def grade(truth: dict, judge_model: str, details: dict) -> bool:
         max_retries=0,
         timeout=REQUEST_TIMEOUT_SEC,
     )
-    judge_response = call_judge(client, judge_model, prompt)
-    details.update(status="graded", judge_response=judge_response)
+    judge_response, judge_call = call_judge(client, judge_model, prompt)
+    details.update(
+        status="graded", judge_response=judge_response, judge_call=judge_call
+    )
     return "yes" in judge_response.lower()
 
 
@@ -174,7 +184,7 @@ def main() -> int:
     }
     try:
         label = grade(truth, judge_model, details)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - any failure must leave no reward
         details.update(status="judge_error", error=repr(exc))
         write_details(details)
         print(f"Grading failed, no reward written: {exc!r}", file=sys.stderr)
