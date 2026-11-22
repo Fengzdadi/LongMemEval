@@ -5,7 +5,8 @@
 Run it with requirements.txt installed, as evaluate.py. It checks the judge
 model alias, the request log, that a second call judges nothing again, that
 changed and new answers are judged and nothing else, the stop on a refused
-request, a retried 429, and the stop after --max-failures failed tries.
+request, a retried 429, the stop after --max-failures failed tries, and the
+default judge name for gpt-4o and for another metric model.
 """
 
 import json
@@ -225,12 +226,20 @@ def main():
         assert done.returncode == 1 and "2 failed tries in a row" in done.stderr
         assert len(read_jsonl(results)) == 5
 
-        # 7. Without --judge-model the requests use evaluate_qa.py's own model name.
+        # 7. Without --judge-model or LONGMEMEVAL_JUDGE_MODEL the requests use the
+        # Harbor verifier's default judge, not evaluate_qa.py's model name.
         hyps.write_text(hyps.read_text().replace('"y"', '"z"'))
         done, sent, _ = evaluate("yes", judge_model=None)
-        assert done.returncode == 0 and [r["body"]["model"] for r in sent] == [
-            "gpt-4o-2024-08-06"
-        ]
+        assert done.returncode == 0 and [r["body"]["model"] for r in sent] == ["gpt-4o"]
+
+        # 8. Another metric model keeps evaluate_qa.py's own model name.
+        done, sent, _ = evaluate(
+            "yes", "--metric-model", "gpt-4o-mini", judge_model=None
+        )
+        assert done.returncode == 0, done.stderr[-2000:]
+        assert sent and {r["body"]["model"] for r in sent} == {
+            "gpt-4o-mini-2024-07-18"
+        }, sent
         print("evaluate.py checks: all passed")
     finally:
         mock.terminate()

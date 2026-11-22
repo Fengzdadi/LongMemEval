@@ -20,6 +20,10 @@ yes/no rule are the verifier's.
   evaluate.py's labels for the same run. It counts how often the verifier's label
   matches evaluate_qa.py's on the same answer.
 
+It first checks that each task's tests/llm_judge.py is this llm_judge.py, byte
+for byte, and that the default judge in its task.toml is
+llm_judge.DEFAULT_JUDGE_MODEL, the default of this script and of evaluate.py.
+
 Every judged answer and round is a line in --out, so the same command continues
 an interrupted run. The first judge error stops the run. OPENAI_API_KEY,
 OPENAI_BASE_URL and LONGMEMEVAL_JUDGE_MODEL are read as the verifier reads them.
@@ -44,6 +48,10 @@ import llm_judge
 
 ORACLE = re.compile(
     r"<<'LONGMEMEVAL_ORACLE_EOF'\n(.*?)\nLONGMEMEVAL_ORACLE_EOF(?:\n|$)", re.DOTALL
+)
+# The verifier's judge when LONGMEMEVAL_JUDGE_MODEL is not set.
+TASK_JUDGE = re.compile(
+    r'^JUDGE_MODEL = "\$\{LONGMEMEVAL_JUDGE_MODEL:-([^}"]*)\}"$', re.MULTILINE
 )
 
 # grade() reads /workspace/answer.txt through load_answer(); give it this
@@ -101,8 +109,17 @@ def main() -> int:
     if not os.environ.get("OPENAI_API_KEY"):
         sys.exit("Set OPENAI_API_KEY, and OPENAI_BASE_URL for a gateway.")
 
+    verifier = Path(llm_judge.__file__).read_bytes()
     tasks = {}
     for task in sorted(p for p in args.tasks.iterdir() if p.is_dir()):
+        if (task / "tests" / "llm_judge.py").read_bytes() != verifier:
+            sys.exit(f"{task}: tests/llm_judge.py is not {llm_judge.__file__}")
+        default = TASK_JUDGE.search((task / "task.toml").read_text(encoding="utf-8"))
+        if not default or default.group(1) != llm_judge.DEFAULT_JUDGE_MODEL:
+            sys.exit(
+                f"{task}: the default judge in task.toml is not "
+                f"{llm_judge.DEFAULT_JUDGE_MODEL!r}"
+            )
         truth = json.loads(
             (task / "tests" / "ground_truth.json").read_text(encoding="utf-8")
         )

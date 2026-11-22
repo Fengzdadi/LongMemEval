@@ -6,8 +6,9 @@ Run it with openai and tiktoken installed, as judge_answers.py. It checks that
 the oracle answer is read from solve.sh as bash writes it, the prompts and
 request settings, that the same command judges nothing again and a higher
 --rounds judges only the new rounds, the list of answers not judged yes every
-time, the stop on a refused request, the judge model alias, and the label
-comparison of --answers with --labels.
+time, the stop on a refused request, the judge model alias, the label
+comparison of --answers with --labels, the checks of each task's llm_judge.py
+and default judge, and preflight.py's default judge.
 """
 
 import json
@@ -24,10 +25,12 @@ SCRIPT = HERE.parent / "judge_answers.py"
 sys.path.insert(0, str(HERE.parent))
 import judge_answers
 import llm_judge
+import preflight
 
-# The adapter's task-template/solution/solve.sh.
+# The adapter's task-template/solution/solve.sh, and two of the comments the
+# adapter completes it with.
 SOLVE = """#!/bin/bash
-# Oracle: answer with the reference answer from the dataset.
+# Oracle: answer with {oracle_source}
 set -euo pipefail
 
 mkdir -p /workspace
@@ -35,6 +38,18 @@ cat > /workspace/answer.txt <<'LONGMEMEVAL_ORACLE_EOF'
 {oracle_answer}
 LONGMEMEVAL_ORACLE_EOF
 """
+DATASET_SOURCE = "the reference answer from the dataset."
+RUBRIC_SOURCE = (
+    "a response written for the adapter. For this question type\n"
+    "# the dataset's answer is a rubric for the response, not a response."
+)
+VERIFIER = (HERE.parent / "llm_judge.py").read_bytes()
+# The line of the adapter's task.toml that judge_answers.py checks.
+TASK_TOML = (
+    '[verifier.env]\nJUDGE_MODEL = "${LONGMEMEVAL_JUDGE_MODEL:-'
+    + llm_judge.DEFAULT_JUDGE_MODEL
+    + '}"\n'
+)
 TRUTHS = [
     {
         "question_id": "q1",
@@ -77,8 +92,17 @@ def main():
         (task / "tests").mkdir(parents=True)
         (task / "solution").mkdir()
         (task / "tests" / "ground_truth.json").write_text(json.dumps(truth))
+        (task / "tests" / "llm_judge.py").write_bytes(VERIFIER)
+        (task / "task.toml").write_text(TASK_TOML)
+        source = (
+            RUBRIC_SOURCE
+            if truth["question_type"] == "single-session-preference"
+            else DATASET_SOURCE
+        )
         (task / "solution" / "solve.sh").write_text(
-            SOLVE.replace("{oracle_answer}", str(truth["answer"]))
+            SOLVE.replace("{oracle_source}", source).replace(
+                "{oracle_answer}", str(truth["answer"])
+            )
         )
 
     # The answer is the file bash writes.
@@ -146,7 +170,7 @@ def main():
         for b in sent:
             body = dict(b["body"], messages=None)
             assert body == {
-                "model": "gpt-4o-2024-08-06",
+                "model": "gpt-4o",
                 "messages": None,
                 "n": 1,
                 "temperature": 0,
@@ -171,7 +195,7 @@ def main():
         assert r.returncode == 1 and "Stopped: " in r.stdout, r.stdout
         assert len(sent) <= 4 and not read_jsonl(bad), sent
 
-        # A run's answers, under the gateway's judge name, against evaluate_qa.py.
+        # A run's answers, under another judge name, against evaluate_qa.py.
         answers, labels = root / "hypotheses.jsonl", root / "eval-results"
         answers.write_text(
             "".join(
@@ -209,16 +233,34 @@ def main():
             answers,
             "--labels",
             labels,
-            judge_model="gpt-4o",
+            judge_model="gpt-4o-2024-11-20",
         )
         assert r.returncode == 0, r.stderr
-        assert {b["body"]["model"] for b in sent} == {"gpt-4o"} and len(sent) == 3
+        assert {b["body"]["model"] for b in sent} == {"gpt-4o-2024-11-20"}
+        assert len(sent) == 3
         assert "1 of 2 agree; 1 answers have no evaluate_qa.py label" in r.stdout
         assert "differ: q2 round 1" in r.stdout
 
         answers.write_text(json.dumps({"question_id": "q9", "hypothesis": "x"}) + "\n")
         r, sent = run("yes", "--out", root / "x.jsonl", "--answers", answers)
         assert r.returncode == 1 and "Not among the tasks: q9" in r.stderr
+
+        # A task whose verifier code or default judge differs stops the run.
+        first = min((root / "tasks").iterdir())
+        (first / "tests" / "llm_judge.py").write_bytes(VERIFIER + b"# changed\n")
+        r, sent = run("yes", "--out", root / "y.jsonl")
+        assert r.returncode == 1 and "tests/llm_judge.py is not" in r.stderr
+        assert not sent
+        (first / "tests" / "llm_judge.py").write_bytes(VERIFIER)
+        (first / "task.toml").write_text(
+            TASK_TOML.replace(llm_judge.DEFAULT_JUDGE_MODEL, "gpt-other")
+        )
+        r, sent = run("yes", "--out", root / "y.jsonl")
+        assert r.returncode == 1 and "the default judge in task.toml" in r.stderr
+        assert not sent
+
+        # preflight.py reads the same default judge without importing openai.
+        assert preflight.default_judge_model() == llm_judge.DEFAULT_JUDGE_MODEL
         print("judge_answers.py checks: all passed")
     finally:
         server.terminate()

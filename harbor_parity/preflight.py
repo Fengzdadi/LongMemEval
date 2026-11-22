@@ -2,7 +2,7 @@
 
     OPENAI_API_KEY=... OPENAI_BASE_URL=https://app.ppapi.ai/v1 \
         python harbor_parity/preflight.py --agent-model gpt-6-luna \
-        [--reasoning-effort medium] [--judge-model gpt-4o-2024-08-06] \
+        [--reasoning-effort medium] [--judge-model gpt-4o] \
         [--replay capture.jsonl]
 
 1. GET /models: whether the key lists the two models, if the gateway has this
@@ -24,6 +24,7 @@ Exits 1 if a judge or agent check fails. Needs only the standard library.
 import argparse
 import json
 import os
+import re
 import sys
 import urllib.error
 import urllib.request
@@ -38,6 +39,13 @@ SKIP_HEADERS = {
     "accept-encoding",
     "connection",
 }
+
+
+def default_judge_model() -> str:
+    """llm_judge.DEFAULT_JUDGE_MODEL, read from the file so no openai is needed."""
+    text = Path(__file__).with_name("llm_judge.py").read_text(encoding="utf-8")
+    match = re.search(r'^DEFAULT_JUDGE_MODEL = "([^"]+)"$', text, re.MULTILINE)
+    return match.group(1)
 
 
 def request(method, url, key, body=None, headers=None):
@@ -184,7 +192,7 @@ def main():
     parser.add_argument("--reasoning-effort")
     parser.add_argument(
         "--judge-model",
-        default=os.environ.get("LONGMEMEVAL_JUDGE_MODEL") or "gpt-4o-2024-08-06",
+        default=os.environ.get("LONGMEMEVAL_JUDGE_MODEL") or default_judge_model(),
     )
     parser.add_argument("--replay", type=Path, help="a tests/mock_responses.py log")
     args = parser.parse_args()

@@ -6,6 +6,12 @@
 Copyright (c) 2024 Di Wu.
 
 Differences from evaluate_qa.py; the prompts and the yes/no rule are unchanged:
+- The default judge model is ``gpt-4o``, not ``gpt-4o-2024-08-06``: the API
+  gateway the Harbor team uses serves no dated gpt-4o model, and its ``gpt-4o``
+  reports ``gpt-4o-2024-11-20``. ``gpt-4o`` is an alias, so the snapshot behind
+  it depends on the provider; grading_details.json records the model the API
+  reports. OpenAI lists both snapshots for shutdown on 2027-01-14. JUDGE_MODEL
+  picks another model.
 - A missing or empty answer scores 0 without calling the judge.
 - ``normalize_hypothesis`` turns the answer file into the judged text: UTF-8,
   stripped, and cut to its first MAX_ANSWER_TOKENS o200k_base tokens (upstream
@@ -30,7 +36,7 @@ ANSWER_PATH = Path("/workspace/answer.txt")
 GROUND_TRUTH_PATH = Path("/tests/ground_truth.json")
 LOG_DIR = Path("/logs/verifier")
 
-DEFAULT_JUDGE_MODEL = "gpt-4o-2024-08-06"
+DEFAULT_JUDGE_MODEL = "gpt-4o"
 DEFAULT_BASE_URL = "https://api.openai.com/v1"
 MAX_ANSWER_BYTES = 1_000_000
 MAX_ANSWER_TOKENS = 2000

@@ -2,7 +2,7 @@
 
     python harbor_parity/evaluate.py harbor_parity/runs/run1 \
         --ref data/longmemeval_s_cleaned.json [--metric-model gpt-4o] \
-        [--judge-model <the gateway's name for gpt-4o-2024-08-06>]
+        [--judge-model gpt-4o]
 
 evaluate_qa.py runs unmodified, so its prompts, request settings and yes/no rule
 decide every label. This wrapper adds only what a parity run needs around it:
@@ -12,8 +12,11 @@ decide every label. This wrapper adds only what a parity run needs around it:
   into <run>/hypotheses.jsonl.eval-results-<metric model>. Run alone,
   evaluate_qa.py judges every answer again and overwrites that file.
 - --judge-model sends the requests under another model name than evaluate_qa.py's
-  gpt-4o-2024-08-06, for a gateway that names the model differently. It defaults
-  to LONGMEMEVAL_JUDGE_MODEL, which the Harbor verifier reads too.
+  own, such as gpt-4o-2024-08-06 for the metric model gpt-4o, which the Harbor
+  team's API gateway does not serve. It defaults to LONGMEMEVAL_JUDGE_MODEL.
+  Without either, --metric-model gpt-4o uses the Harbor verifier's default judge
+  (llm_judge.DEFAULT_JUDGE_MODEL), so both sides ask for the same judge, and
+  other metric models keep evaluate_qa.py's names.
 - A request refused with a client error (400, 401, 403, 404, 422) stops the run
   at once, and so do --max-failures failed tries in a row on one request.
   evaluate_qa.py retries every API error without a limit. The labels judged
@@ -41,6 +44,9 @@ from pathlib import Path
 
 import openai
 from openai.resources.chat.completions import Completions
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import llm_judge
 
 ROOT = Path(__file__).resolve().parents[1]
 EVALUATE_QA = ROOT / "src" / "evaluation" / "evaluate_qa.py"
@@ -154,6 +160,8 @@ def main():
     )
     parser.add_argument("--max-failures", type=int, default=8)
     args = parser.parse_args()
+    if not args.judge_model and args.metric_model == "gpt-4o":
+        args.judge_model = llm_judge.DEFAULT_JUDGE_MODEL
 
     zoo = runpy.run_path(str(EVALUATE_QA), run_name="evaluate_qa")["model_zoo"]
     if args.metric_model not in zoo:
