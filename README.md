@@ -9,6 +9,59 @@
 
 We introduce LongMemEval, a comprehensive, challenging, and scalable benchmark for testing the long-term memory of chat assistants. 
 
+## Harbor Parity Reproduction (`harbor-parity` branch)
+
+This fork adds a Codex agent runner and evaluation scripts under `harbor_parity/` to reproduce the original-side parity experiments for the `longmemeval` Harbor adapter ([harbor-index/adapters#67](https://github.com/harbor-index/adapters/pull/67)). Upstream `evaluate_qa.py` is kept unmodified; `harbor_parity/` includes `prepare_inputs.py` (input generation and byte-for-byte comparison), `run_codex.py` (Dockerized `codex@0.166.0` runner), `evaluate.py` (wrapper around upstream `evaluate_qa.py`), `score.py` (per-run scoring and summary aggregation), and `judge_proxy.py` (optional local retry proxy for gateway HTTP 403 errors).
+
+All commands below assume `OPENAI_API_KEY` (and `OPENAI_BASE_URL`, if set) are exported in the shell. Replace `<adapters>` with your local `harbor-index/adapters` checkout (with `datasets/longmemeval-parity` generated) and `<data>` with the directory holding `longmemeval_s_cleaned.json` (e.g., `~/.cache/harbor-longmemeval`). The exact parity code is at commit `3884894`.
+
+### 1. Environment & Input Preparation
+
+```bash
+git clone -b harbor-parity https://github.com/Fengzdadi/LongMemEval.git && cd LongMemEval && git checkout 3884894
+uv venv -p 3.12 .venv && uv pip install --python .venv/bin/python -r harbor_parity/requirements.txt
+docker build -t longmemeval-codex:0.166.0 --build-arg CODEX_VERSION=0.166.0 harbor_parity
+mkdir -p harbor_parity/runs && ls <adapters>/datasets/longmemeval-parity > harbor_parity/runs/parity_ids.txt
+.venv/bin/python harbor_parity/prepare_inputs.py --in_file <data>/longmemeval_s_cleaned.json \
+  --out_dir harbor_parity/runs/inputs-parity --question_ids harbor_parity/runs/parity_ids.txt \
+  --compare_dir <adapters>/datasets/longmemeval-parity
+```
+
+### 2. Run & Grade (Original Side)
+
+```bash
+# One run; repeat with --out harbor_parity/runs/run2 … run6
+uvx --from harbor==0.27.0 python harbor_parity/run_codex.py --image longmemeval-codex:0.166.0 \
+  --job-config <adapters>/src/longmemeval/run_longmemeval_parity_codex.yaml \
+  --task-config <adapters>/datasets/longmemeval-parity/01493427/task.toml \
+  --inputs harbor_parity/runs/inputs-parity --out harbor_parity/runs/run1
+
+.venv/bin/python harbor_parity/evaluate.py harbor_parity/runs/run1 --ref <data>/longmemeval_s_cleaned.json
+```
+
+### 3. Run the Harbor Side & Score Both Sides
+
+```bash
+# Harbor side, from <adapters>; repeat with --job-name run2 … run6
+(cd <adapters> && uvx --from harbor==0.27.0 harbor run -y -c src/longmemeval/run_longmemeval_parity_codex.yaml --job-name run1)
+
+# Scores for both sides, from this repository
+.venv/bin/python harbor_parity/score.py --questions harbor_parity/runs/inputs-parity/questions.json \
+  --original harbor_parity/runs/run{1..6} --harbor <adapters>/jobs/run{1..6} \
+  --results-dir harbor_parity/runs/results_collection
+```
+
+### 4. Judge Proxy (Optional)
+
+Use only if your API gateway intermittently rejects judge requests with HTTP 403 `"User has been banned"`:
+
+```bash
+# Runs until stopped; keep it running in a separate terminal
+.venv/bin/python harbor_parity/judge_proxy.py --log harbor_parity/runs/judge-proxy.jsonl
+# Original side: run evaluate.py with OPENAI_BASE_URL=http://127.0.0.1:18765/v1
+# Harbor side: add --ve OPENAI_BASE_URL=http://host.docker.internal:18765/v1 to harbor run
+```
+
 ## ⚠️ News
 
 * [2026/05] Check out [LongMemEval-V2](https://github.com/xiaowu0162/LongMemEval-V2): long-term memory in agentic context.
