@@ -4,7 +4,7 @@ Each attempt gets a fresh container from harbor_parity/Dockerfile. The question'
 history.md is copied to /app/history.md and codex starts in the task's working
 directory, as in the Harbor task. Container setup, the commands, their
 environment variables, the config.toml and the codex command line follow harbor
-0.26.0 (Codex.run in agents/installed/codex.py, BaseInstalledAgent._exec,
+0.27.0 (Codex.run in agents/installed/codex.py, BaseInstalledAgent._exec,
 DockerEnvironment.exec).
 
 The settings are read from the adapter's own files, so the two sides cannot drift
@@ -20,7 +20,7 @@ error policy, and retried the way Harbor's trial queue retries a trial. The
 answer goes through load_answer and normalize_hypothesis from llm_judge.py, a copy
 of the adapter's verifier, and is then judged with evaluate.py (evaluate_qa.py).
 
-    uvx --from harbor==0.26.0 python harbor_parity/run_codex.py \
+    uvx --from harbor==0.27.0 python harbor_parity/run_codex.py \
         --inputs harbor_parity/inputs --out harbor_parity/runs/run1 \
         --image longmemeval-codex:0.166.0 \
         --job-config <adapter>/run_longmemeval_parity_codex.yaml \
@@ -75,7 +75,7 @@ _spec = importlib.util.spec_from_file_location("llm_judge", HERE / "llm_judge.py
 llm_judge = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(llm_judge)
 
-# From harbor 0.26.0.
+# From harbor 0.27.0.
 CODEX_HOME = "/installed-agent/codex-home"
 SECRETS_DIR = "/tmp/codex-secrets"
 AGENT_LOGS = "/logs/agent"

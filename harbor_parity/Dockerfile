@@ -1,7 +1,7 @@
 # Image for run_codex.py. It is the Harbor adapter's task image
 # (task-template/environment/Dockerfile) without the per-question history file,
 # plus codex installed with the commands Harbor's codex agent runs at the start
-# of a trial (harbor 0.26.0, agents/installed/codex.py, Codex.install). Harbor
+# of a trial (harbor 0.27.0, agents/installed/codex.py, Codex.install). Harbor
 # runs each command as `bash -c` with the pipefail prefix below; RUN does the same.
 #
 #   docker build -t longmemeval-codex:0.166.0 --build-arg CODEX_VERSION=0.166.0 harbor_parity
